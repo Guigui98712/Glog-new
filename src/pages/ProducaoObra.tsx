@@ -2344,6 +2344,7 @@ const ProducaoObra = () => {
 
     type TarefaHidraulicaExport = {
       id: string;
+      pagina_id: string | null;
       nome: string;
       valor: number;
       metragem_prevista: number;
@@ -2352,6 +2353,7 @@ const ProducaoObra = () => {
 
     type EncanadorHidraulicaExport = {
       id: string;
+      pagina_id: string | null;
       nome: string;
       ativo: boolean;
       valor_diaria: number;
@@ -2359,6 +2361,7 @@ const ProducaoObra = () => {
 
     type RegistroHidraulicaExport = {
       id: string;
+      pagina_id: string | null;
       encanador_id: string;
       tarefa_id: string | null;
       eh_diaria: boolean;
@@ -2370,7 +2373,7 @@ const ProducaoObra = () => {
       metragem: number | null;
     };
 
-    type TarefaEletricaExport = TarefaHidraulicaExport;
+    type TarefaEletricaExport = Omit<TarefaHidraulicaExport, 'pagina_id'>;
 
     type EletricistaEletricaExport = {
       id: string;
@@ -2379,7 +2382,7 @@ const ProducaoObra = () => {
       valor_diaria: number;
     };
 
-    type RegistroEletricaExport = Omit<RegistroHidraulicaExport, 'encanador_id'> & {
+    type RegistroEletricaExport = Omit<RegistroHidraulicaExport, 'pagina_id' | 'encanador_id'> & {
       eletricista_id: string;
     };
 
@@ -2389,6 +2392,15 @@ const ProducaoObra = () => {
     let tarefasEletrica: TarefaEletricaExport[] = [];
     let eletricistasEletrica: EletricistaEletricaExport[] = [];
     let registrosEletrica: RegistroEletricaExport[] = [];
+
+    type GrupoHidraulicaExport = {
+      paginaId: string | null;
+      nome: string;
+      tipoResumo: string;
+      tarefas: TarefaHidraulicaExport[];
+      encanadores: EncanadorHidraulicaExport[];
+      registros: RegistroHidraulicaExport[];
+    };
 
     const [
       tarefasHidraulicaResp,
@@ -2400,18 +2412,18 @@ const ProducaoObra = () => {
     ] = await Promise.all([
       supabase
         .from('producao_hidraulica_tarefas')
-        .select('id, nome, valor, metragem_prevista, ordem')
+        .select('id, pagina_id, nome, valor, metragem_prevista, ordem')
         .eq('obra_id', Number(obraId))
         .order('ordem', { ascending: true })
         .order('nome', { ascending: true }),
       supabase
         .from('producao_hidraulica_encanadores')
-        .select('id, nome, ativo, valor_diaria')
+        .select('id, pagina_id, nome, ativo, valor_diaria')
         .eq('obra_id', Number(obraId))
         .order('nome', { ascending: true }),
       supabase
         .from('producao_hidraulica_registros')
-        .select('id, encanador_id, tarefa_id, eh_diaria, fator_diaria, valor, data, data_inicio, data_fim, metragem')
+        .select('id, pagina_id, encanador_id, tarefa_id, eh_diaria, fator_diaria, valor, data, data_inicio, data_fim, metragem')
         .eq('obra_id', Number(obraId)),
       supabase
         .from('producao_eletrica_tarefas')
@@ -2446,6 +2458,7 @@ const ProducaoObra = () => {
     } else {
       tarefasHidraulica = (tarefasHidraulicaResp.data || []).map((t) => ({
         id: t.id,
+        pagina_id: t.pagina_id || null,
         nome: t.nome,
         valor: Number(t.valor || 0),
         metragem_prevista: Number(t.metragem_prevista || 0),
@@ -2454,6 +2467,7 @@ const ProducaoObra = () => {
 
       encanadoresHidraulica = (encanadoresHidraulicaResp.data || []).map((e) => ({
         id: e.id,
+        pagina_id: e.pagina_id || null,
         nome: e.nome,
         ativo: Boolean(e.ativo),
         valor_diaria: Number(e.valor_diaria || 0),
@@ -2461,6 +2475,7 @@ const ProducaoObra = () => {
 
       registrosHidraulica = (registrosHidraulicaResp.data || []).map((r) => ({
         id: r.id,
+        pagina_id: r.pagina_id || null,
         encanador_id: r.encanador_id,
         tarefa_id: r.tarefa_id || null,
         eh_diaria: Boolean(r.eh_diaria),
@@ -2516,17 +2531,41 @@ const ProducaoObra = () => {
       }));
     }
 
-    const idsEncanadoresComDadosNoMes = new Set(
-      registrosHidraulica
-        .filter((r) => {
-          return ehDoMesReferencia(r.data);
-        })
-        .map((r) => r.encanador_id)
-    );
+    const gruposHidraulicaExport: GrupoHidraulicaExport[] = [
+      {
+        paginaId: null,
+        nome: paginasEmpreita.find((pagina) => pagina.tipo === 'hidraulica')?.nome || 'Hidráulica',
+        tipoResumo: 'ENCANADOR',
+        tarefas: tarefasHidraulica.filter((tarefa) => tarefa.pagina_id === null),
+        encanadores: encanadoresHidraulica.filter((encanador) => encanador.pagina_id === null),
+        registros: registrosHidraulica.filter((registro) => registro.pagina_id === null),
+      },
+      ...paginasEmpreita
+        .filter((pagina) => pagina.tipo === 'empreita')
+        .map((pagina) => ({
+          paginaId: pagina.id,
+          nome: pagina.nome,
+          tipoResumo: pagina.nome.toLocaleUpperCase('pt-BR'),
+          tarefas: tarefasHidraulica.filter((tarefa) => tarefa.pagina_id === pagina.id),
+          encanadores: encanadoresHidraulica.filter((encanador) => encanador.pagina_id === pagina.id),
+          registros: registrosHidraulica.filter((registro) => registro.pagina_id === pagina.id),
+        })),
+    ];
 
-    const encanadoresParaExportar = encanadoresHidraulica
-      .filter((e) => idsEncanadoresComDadosNoMes.has(e.id))
-      .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+    gruposHidraulicaExport.forEach((grupo) => {
+      const idsEncanadoresComDadosNoMes = new Set(
+        grupo.registros
+          .filter((registro) => ehDoMesReferencia(registro.data))
+          .map((registro) => registro.encanador_id)
+      );
+      grupo.encanadores = grupo.encanadores
+        .filter((encanador) => idsEncanadoresComDadosNoMes.has(encanador.id))
+        .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+    });
+
+    const colaboradoresHidraulicaParaExportar = gruposHidraulicaExport.flatMap((grupo) =>
+      grupo.encanadores.map((encanador) => ({ grupo, encanador }))
+    );
 
     const idsEletricistasComDadosNoMes = new Set(
       registrosEletrica
@@ -2538,16 +2577,16 @@ const ProducaoObra = () => {
       .filter((e) => idsEletricistasComDadosNoMes.has(e.id))
       .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
 
-    const montarResumoMensalHidraulicaPorEncanador = (encanadorId: string) => {
-      return tarefasHidraulica
+    const montarResumoMensalHidraulicaPorEncanador = (grupo: GrupoHidraulicaExport, encanadorId: string) => {
+      return grupo.tarefas
         .map((tarefa) => {
-          const registrosTarefa = registrosHidraulica
+          const registrosTarefa = grupo.registros
             .filter((r) => !r.eh_diaria && r.encanador_id === encanadorId && r.tarefa_id === tarefa.id)
             .sort((a, b) => a.data.localeCompare(b.data));
 
           // Tarefa dividida entre varios encanadores: a finalizacao (dataFinal) precisa
           // considerar a metragem somada de todos, senao nunca some do mes/excel seguinte.
-          const registrosTarefaTodos = registrosHidraulica
+          const registrosTarefaTodos = grupo.registros
             .filter((r) => !r.eh_diaria && r.tarefa_id === tarefa.id)
             .sort((a, b) => a.data.localeCompare(b.data));
 
@@ -2713,25 +2752,18 @@ const ProducaoObra = () => {
       resumoLinhas.push(['PEDREIRO', pedreiro.nome, totalPagar]);
     }
 
-    for (const encanador of encanadoresParaExportar) {
-      const resumoHidraulicaEncanador = montarResumoMensalHidraulicaPorEncanador(encanador.id);
-
-      const registrosDiariasMes = registrosHidraulica.filter((r) => {
-        return ehDoMesReferencia(r.data) && r.encanador_id === encanador.id && r.eh_diaria;
-      });
-
-      const totalDiariasQuantidade = registrosDiariasMes.reduce((acc, r) => acc + (r.fator_diaria || 1), 0);
-
-      const totalProducao = resumoHidraulicaEncanador.reduce((acc, item) => acc + item.aPagar, 0);
-
-      const totalDiarias = registrosDiariasMes.reduce((acc, r) => {
-        const fator = r.fator_diaria || 1;
-        return acc + ((r.valor ?? encanador.valor_diaria ?? 0) * fator);
+    for (const { grupo, encanador } of colaboradoresHidraulicaParaExportar) {
+      const resumoHidraulicaEncanador = montarResumoMensalHidraulicaPorEncanador(grupo, encanador.id);
+      const registrosDiariasMes = grupo.registros.filter((registro) =>
+        ehDoMesReferencia(registro.data) && registro.encanador_id === encanador.id && registro.eh_diaria
+      );
+      const totalDiarias = registrosDiariasMes.reduce((acc, registro) => {
+        return acc + ((registro.valor ?? encanador.valor_diaria ?? 0) * (registro.fator_diaria || 1));
       }, 0);
-      const totalPagar = totalProducao + totalDiarias;
+      const totalPagar = resumoHidraulicaEncanador.reduce((acc, item) => acc + item.aPagar, totalDiarias);
 
       totalResumoPagar += totalPagar;
-      resumoLinhas.push(['ENCANADOR', encanador.nome, totalPagar]);
+      resumoLinhas.push([grupo.tipoResumo, encanador.nome, totalPagar]);
     }
 
     for (const eletricista of eletricistasParaExportar) {
@@ -2980,14 +3012,14 @@ const ProducaoObra = () => {
       // Aba ja criada com nome final unico
     }
 
-    for (const encanador of encanadoresParaExportar) {
-      const registrosDiariaNoMes = registrosHidraulica.filter((r) => {
-        return ehDoMesReferencia(r.data) && r.encanador_id === encanador.id && r.eh_diaria;
-      });
+    for (const { grupo, encanador } of colaboradoresHidraulicaParaExportar) {
+      const registrosDiariaNoMes = grupo.registros.filter((registro) =>
+        ehDoMesReferencia(registro.data) && registro.encanador_id === encanador.id && registro.eh_diaria
+      );
 
       const totalDiariasQuantidade = registrosDiariaNoMes.reduce((acc, r) => acc + (r.fator_diaria || 1), 0);
-      const resumoHidraulica = montarResumoMensalHidraulicaPorEncanador(encanador.id).filter((item) => {
-        return registrosHidraulica.some((registro) => {
+      const resumoHidraulica = montarResumoMensalHidraulicaPorEncanador(grupo, encanador.id).filter((item) => {
+        return grupo.registros.some((registro) => {
           return ehDoMesReferencia(registro.data)
             && !registro.eh_diaria
             && registro.encanador_id === encanador.id
@@ -3009,17 +3041,18 @@ const ProducaoObra = () => {
         continue;
       }
 
-      let nomeAbaH = normalizarNomeAba(`HID ${encanador.nome}`);
+      const prefixoAba = grupo.paginaId ? grupo.nome : 'HID';
+      let nomeAbaH = normalizarNomeAba(`${prefixoAba} ${encanador.nome}`);
       let idxH = 2;
       while (nomesAbasUsados.has(nomeAbaH)) {
-        nomeAbaH = `${normalizarNomeAba(`HID ${encanador.nome}`).slice(0, 28)} ${idxH}`;
+        nomeAbaH = `${normalizarNomeAba(`${prefixoAba} ${encanador.nome}`).slice(0, 28)} ${idxH}`;
         idxH += 1;
       }
       nomesAbasUsados.add(nomeAbaH);
 
       const wsHidraulica = wb.addWorksheet(nomeAbaH);
       wsHidraulica.addRow([
-        `RELATÓRIO DE PRODUÇÃO HIDRÁULICA ${format(tabelaMes, 'MMMM/yyyy', { locale: ptBR }).toUpperCase()} - ${obraNome.toUpperCase()}`,
+        `RELATÓRIO DE PRODUÇÃO ${grupo.nome.toLocaleUpperCase('pt-BR')} ${format(tabelaMes, 'MMMM/yyyy', { locale: ptBR }).toUpperCase()} - ${obraNome.toUpperCase()}`,
       ]);
       wsHidraulica.addRow([encanador.nome.toUpperCase()]);
       wsHidraulica.addRow([]);
@@ -3038,7 +3071,7 @@ const ProducaoObra = () => {
 
       wsHidraulica.addRow(['TOTAL PRODUÇÃO', '', '', '', '', null]);
       wsHidraulica.addRow(['DIÁRIAS', valorDiariaExibida, totalDiariasQuantidade, '-', '-', null]);
-      wsHidraulica.addRow(['TOTAL A PAGAR ENCANADOR', '', '', '', '', null]);
+      wsHidraulica.addRow([`TOTAL A PAGAR ${grupo.nome.toLocaleUpperCase('pt-BR')}`, '', '', '', '', null]);
 
       wsHidraulica.columns = [
         { width: 30 },
@@ -3141,7 +3174,7 @@ const ProducaoObra = () => {
       wsHidraulica.getRow(2).height = 28;
 
       referenciasResumoEncanadores.set(
-        encanador.id,
+        `${grupo.paginaId || 'hidraulica'}:${encanador.id}`,
         `'${escapeNomeAbaExcel(nomeAbaH)}'!F${ultimaLinhaH}`
       );
     }
@@ -3282,14 +3315,14 @@ const ProducaoObra = () => {
     });
 
     const linhaInicioEncanadoresResumo = linhaInicioResumo + pedreirosParaExportar.length;
-    encanadoresParaExportar.forEach((encanador, idx) => {
-      const referencia = referenciasResumoEncanadores.get(encanador.id);
+    colaboradoresHidraulicaParaExportar.forEach(({ grupo, encanador }, idx) => {
+      const referencia = referenciasResumoEncanadores.get(`${grupo.paginaId || 'hidraulica'}:${encanador.id}`);
       if (!referencia) return;
       const linhaResumo = linhaInicioEncanadoresResumo + idx;
       wsResumo.getCell(linhaResumo, 3).value = { formula: referencia };
     });
 
-    const linhaInicioEletricistasResumo = linhaInicioEncanadoresResumo + encanadoresParaExportar.length;
+    const linhaInicioEletricistasResumo = linhaInicioEncanadoresResumo + colaboradoresHidraulicaParaExportar.length;
     eletricistasParaExportar.forEach((eletricista, idx) => {
       const referencia = referenciasResumoEletricistas.get(eletricista.id);
       if (!referencia) return;
@@ -3298,7 +3331,7 @@ const ProducaoObra = () => {
     });
 
     const quantidadeLinhasResumo = pedreirosParaExportar.length
-      + encanadoresParaExportar.length
+      + colaboradoresHidraulicaParaExportar.length
       + eletricistasParaExportar.length;
     const linhaTotalResumo = wsResumo.rowCount;
     if (quantidadeLinhasResumo > 0) {
@@ -3326,7 +3359,7 @@ const ProducaoObra = () => {
 
     toast({
       title: 'Excel gerado',
-      description: `Arquivo ${nomeArquivo} criado com abas de pedreiros, encanadores e eletricistas.`,
+      description: `Arquivo ${nomeArquivo} criado com abas de produção e resumo.`,
     });
   };
 

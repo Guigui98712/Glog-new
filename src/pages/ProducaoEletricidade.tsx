@@ -21,6 +21,7 @@ import { ptBR } from 'date-fns/locale';
 import { supabase } from '@/lib/supabase';
 import { formatCurrency } from '@/lib/utils';
 import { generateProductionTablesPdf } from '@/lib/productionTablesPdf';
+import { SubtarefasManager, SubtarefaProducao } from '@/components/production/SubtarefasManager';
 
 interface EletricaTarefa {
   id: string;
@@ -35,6 +36,7 @@ interface EletricaRegistro {
   data: string;
   eletricistaId: string;
   tarefaId: string | null;
+  subtarefaId: string | null;
   ehDiaria: boolean;
   fatorDiaria: number;
   valor: number | null;
@@ -83,11 +85,13 @@ const ProducaoEletricidade = () => {
 
   const [eletricistas, setEletricistas] = useState<Eletricista[]>([]);
   const [tarefas, setTarefas] = useState<EletricaTarefa[]>([]);
+  const [subtarefas, setSubtarefas] = useState<SubtarefaProducao[]>([]);
   const [registros, setRegistros] = useState<EletricaRegistro[]>([]);
 
   const [showGerenciarEletricistas, setShowGerenciarEletricistas] = useState(false);
   const [showGerenciarTarefas, setShowGerenciarTarefas] = useState(false);
   const [showLancarDialog, setShowLancarDialog] = useState(false);
+  const [tarefaSubtarefasAtiva, setTarefaSubtarefasAtiva] = useState<EletricaTarefa | null>(null);
   const [selectedDate, setSelectedDate] = useState<Date | null>(null);
   const [mesReferencia, setMesReferencia] = useState<Date>(() => {
     const hoje = new Date();
@@ -101,6 +105,7 @@ const ProducaoEletricidade = () => {
   const [novaTarefa, setNovaTarefa] = useState('');
   const [novoValorTarefa, setNovoValorTarefa] = useState('');
   const [novaMetragemPrevista, setNovaMetragemPrevista] = useState('');
+  const [criarComSubtarefas, setCriarComSubtarefas] = useState(false);
   const [editandoTarefa, setEditandoTarefa] = useState<{
     id: string;
     nome: string;
@@ -109,6 +114,7 @@ const ProducaoEletricidade = () => {
   } | null>(null);
 
   const [formTarefaId, setFormTarefaId] = useState('');
+  const [formSubtarefaId, setFormSubtarefaId] = useState('');
   const [formEletricistaId, setFormEletricistaId] = useState('');
   const [formEhDiaria, setFormEhDiaria] = useState(false);
   const [formFatorDiaria, setFormFatorDiaria] = useState<1 | 0.5>(1);
@@ -124,6 +130,7 @@ const ProducaoEletricidade = () => {
     id: string;
     eletricistaId: string;
     tarefaId: string;
+    subtarefaId: string;
     ehDiaria: boolean;
     fatorDiaria: 1 | 0.5;
     valor: string;
@@ -140,7 +147,7 @@ const ProducaoEletricidade = () => {
 
     setLoading(true);
     try {
-      const [obraResp, paginaResp, eletricistasResp, tarefasResp, registrosResp] = await Promise.all([
+      const [obraResp, paginaResp, eletricistasResp, tarefasResp, subtarefasResp, registrosResp] = await Promise.all([
         supabase.from('obras').select('nome').eq('id', Number(obraId)).single(),
         supabase
           .from('producao_empreita_paginas')
@@ -160,8 +167,13 @@ const ProducaoEletricidade = () => {
           .order('ordem', { ascending: true })
           .order('nome', { ascending: true }),
         supabase
+          .from('producao_eletrica_subtarefas')
+          .select('id, tarefa_id, nome, metragem_prevista, ordem')
+          .eq('obra_id', Number(obraId))
+          .order('ordem', { ascending: true }),
+        supabase
           .from('producao_eletrica_registros')
-          .select('id, data, eletricista_id, tarefa_id, eh_diaria, fator_diaria, valor, data_inicio, data_fim, metragem, observacao')
+          .select('id, data, eletricista_id, tarefa_id, subtarefa_id, eh_diaria, fator_diaria, valor, data_inicio, data_fim, metragem, observacao')
           .eq('obra_id', Number(obraId))
           .order('data', { ascending: false }),
       ]);
@@ -170,6 +182,7 @@ const ProducaoEletricidade = () => {
       if (paginaResp.error) throw paginaResp.error;
       if (eletricistasResp.error) throw eletricistasResp.error;
       if (tarefasResp.error) throw tarefasResp.error;
+      if (subtarefasResp.error) throw subtarefasResp.error;
       if (registrosResp.error) throw registrosResp.error;
 
       if (paginaResp.data?.arquivada) {
@@ -204,12 +217,23 @@ const ProducaoEletricidade = () => {
         })).sort(compararTarefa)
       );
 
+      setSubtarefas(
+        (subtarefasResp.data || []).map((subtarefa) => ({
+          id: subtarefa.id,
+          tarefaId: subtarefa.tarefa_id,
+          nome: subtarefa.nome,
+          metragemPrevista: Number(subtarefa.metragem_prevista || 0),
+          ordem: Number(subtarefa.ordem || 0),
+        }))
+      );
+
       setRegistros(
         (registrosResp.data || []).map((r) => ({
           id: r.id,
           data: normalizarDataISO(r.data),
           eletricistaId: r.eletricista_id,
           tarefaId: r.tarefa_id || null,
+          subtarefaId: r.subtarefa_id || null,
           ehDiaria: Boolean(r.eh_diaria),
           fatorDiaria: Number(r.fator_diaria || 1) === 0.5 ? 0.5 : 1,
           valor: r.valor === null || r.valor === undefined ? null : Number(r.valor),
@@ -242,12 +266,47 @@ const ProducaoEletricidade = () => {
     }, {});
   }, [tarefas]);
 
+  const subtarefasPorId = useMemo(() => {
+    return subtarefas.reduce<Record<string, SubtarefaProducao>>((acc, subtarefa) => {
+      acc[subtarefa.id] = subtarefa;
+      return acc;
+    }, {});
+  }, [subtarefas]);
+
+  const subtarefasComStatus = useMemo(() => {
+    return subtarefas.map((subtarefa) => {
+      const registrosSubtarefa = registros.filter((registro) =>
+        !registro.ehDiaria && registro.subtarefaId === subtarefa.id
+      );
+      const dataFinalManual = registrosSubtarefa.some((registro) => Boolean(registro.dataFim));
+      const metragemAcumulada = registrosSubtarefa.reduce((total, registro) => total + (registro.metragem || 0), 0);
+
+      return {
+        subtarefa,
+        iniciada: registrosSubtarefa.length > 0,
+        concluida: dataFinalManual || metragemAcumulada >= subtarefa.metragemPrevista,
+      };
+    });
+  }, [subtarefas, registros]);
+
   // Agrupa por status e ordena alfabeticamente dentro de cada grupo.
   const tarefasComStatus = useMemo(() => {
     const registrosProducaoTodos = registros.filter((r) => !r.ehDiaria && r.tarefaId);
 
     const comStatus = tarefas.map((tarefa) => {
       const registrosTarefa = registrosProducaoTodos.filter((r) => r.tarefaId === tarefa.id);
+      const subtarefasTarefa = subtarefasComStatus.filter(({ subtarefa }) => subtarefa.tarefaId === tarefa.id);
+
+      if (subtarefasTarefa.length > 0) {
+        const registrosAntigosDaTarefa = registrosTarefa.filter((registro) => !registro.subtarefaId);
+        const tarefaFinalizadaAntesDaDivisao = registrosAntigosDaTarefa.some((registro) => Boolean(registro.dataFim));
+        return {
+          tarefa,
+          iniciada: registrosTarefa.length > 0,
+          concluida: tarefaFinalizadaAntesDaDivisao || subtarefasTarefa.every(({ concluida }) => concluida),
+          subtarefas: subtarefasTarefa,
+        };
+      }
 
       const dataFinalManual = registrosTarefa
         .map((r) => r.dataFim)
@@ -258,19 +317,36 @@ const ProducaoEletricidade = () => {
       const concluida = Boolean(dataFinalManual)
         || (tarefa.metragemPrevista > 0 && metragemAcumulada >= tarefa.metragemPrevista);
 
-      return { tarefa, iniciada: registrosTarefa.length > 0, concluida };
+      return { tarefa, iniciada: registrosTarefa.length > 0, concluida, subtarefas: [] };
     });
 
     return comStatus.sort((a, b) => {
       if (a.concluida !== b.concluida) return a.concluida ? 1 : -1;
       return compararTarefa(a.tarefa, b.tarefa);
     });
-  }, [tarefas, registros]);
+  }, [tarefas, registros, subtarefasComStatus]);
 
   const tarefasAbertas = useMemo(
     () => tarefasComStatus.filter(({ concluida }) => !concluida),
     [tarefasComStatus]
   );
+
+  const subtarefasAbertas = useMemo(
+    () => subtarefasComStatus.filter(({ concluida }) => !concluida),
+    [subtarefasComStatus]
+  );
+
+  const subtarefasDaTarefaSelecionada = useMemo(
+    () => subtarefas.filter((subtarefa) => subtarefa.tarefaId === formTarefaId),
+    [subtarefas, formTarefaId]
+  );
+  const subtarefasEmUso = useMemo(
+    () => new Set(registros.map((registro) => registro.subtarefaId).filter((id): id is string => Boolean(id))),
+    [registros]
+  );
+  const tarefaSubtarefasAtual = tarefaSubtarefasAtiva
+    ? (tarefasPorId[tarefaSubtarefasAtiva.id] || tarefaSubtarefasAtiva)
+    : null;
 
   const eletricistasPorId = useMemo(() => {
     return eletricistas.reduce<Record<string, Eletricista>>((acc, eletricista) => {
@@ -653,33 +729,42 @@ const ProducaoEletricidade = () => {
       return null;
     }
 
+    const temSubtarefas = subtarefas.some((subtarefa) => subtarefa.tarefaId === formTarefaId);
     const primeiraData = registros
-      .filter((r) => !r.ehDiaria && r.eletricistaId === formEletricistaId && r.tarefaId === formTarefaId)
+      .filter((r) => !r.ehDiaria
+        && r.eletricistaId === formEletricistaId
+        && r.tarefaId === formTarefaId
+        && (temSubtarefas ? r.subtarefaId === formSubtarefaId : true))
       .map((r) => r.dataInicio)
       .sort((a, b) => a.localeCompare(b))[0];
 
     return primeiraData || null;
-  }, [registros, formEletricistaId, formTarefaId]);
+  }, [registros, subtarefas, formEletricistaId, formTarefaId, formSubtarefaId]);
 
   const calcularMetragemRestante = (
-    eletricistaId: string,
     tarefaId: string,
+    subtarefaId: string | null,
     registroIgnoradoId?: string
   ) => {
     const tarefa = tarefasPorId[tarefaId];
-    if (!tarefa || tarefa.metragemPrevista <= 0) {
+    const subtarefa = subtarefaId ? subtarefasPorId[subtarefaId] : null;
+    const metragemPrevista = subtarefa?.metragemPrevista ?? tarefa?.metragemPrevista ?? 0;
+    if (!tarefa || metragemPrevista <= 0) {
       return null;
     }
 
     const metragemAcumulada = registros
-      .filter((r) => !r.ehDiaria && r.eletricistaId === eletricistaId && r.tarefaId === tarefaId && r.id !== registroIgnoradoId)
+      .filter((registro) => !registro.ehDiaria
+        && registro.tarefaId === tarefaId
+        && (subtarefaId ? registro.subtarefaId === subtarefaId : !registro.subtarefaId)
+        && registro.id !== registroIgnoradoId)
       .reduce((acc, r) => acc + (r.metragem || 0), 0);
 
-    const restante = Math.max(0, tarefa.metragemPrevista - metragemAcumulada);
+    const restante = Math.max(0, metragemPrevista - metragemAcumulada);
 
     return {
       restante,
-      metragemPrevista: tarefa.metragemPrevista,
+      metragemPrevista,
       metragemAcumulada,
     };
   };
@@ -703,6 +788,7 @@ const ProducaoEletricidade = () => {
   const handleAbrirLancamento = (data: Date) => {
     setSelectedDate(data);
     setFormTarefaId('');
+    setFormSubtarefaId('');
     setFormEletricistaId('');
     setFormEhDiaria(tarefasAbertas.length === 0);
     setFormFatorDiaria(1);
@@ -889,20 +975,22 @@ const ProducaoEletricidade = () => {
       return;
     }
 
-    setTarefas((prev) => [
-      ...prev,
-      {
-        id: data.id,
-        nome: data.nome,
-        valor: Number(data.valor || 0),
-        metragemPrevista: Number(data.metragem_prevista || 0),
-        ordem: Number(data.ordem || 0),
-      },
-    ].sort(compararTarefa));
+    const tarefaCriada = {
+      id: data.id,
+      nome: data.nome,
+      valor: Number(data.valor || 0),
+      metragemPrevista: Number(data.metragem_prevista || 0),
+      ordem: Number(data.ordem || 0),
+    };
+    setTarefas((prev) => [...prev, tarefaCriada].sort(compararTarefa));
 
     setNovaTarefa('');
     setNovoValorTarefa('');
     setNovaMetragemPrevista('');
+    if (criarComSubtarefas) {
+      setTarefaSubtarefasAtiva(tarefaCriada);
+      setCriarComSubtarefas(false);
+    }
   };
 
   const handleSalvarEdicaoTarefa = async () => {
@@ -923,9 +1011,15 @@ const ProducaoEletricidade = () => {
       return;
     }
 
+    const temSubtarefas = subtarefas.some((subtarefa) => subtarefa.tarefaId === editandoTarefa.id);
+    const tarefaAtual = tarefasPorId[editandoTarefa.id];
+    const metragemParaSalvar = temSubtarefas
+      ? (tarefaAtual?.metragemPrevista || 0)
+      : metragemPrevista;
+
     const { error } = await supabase
       .from('producao_eletrica_tarefas')
-      .update({ nome, valor, metragem_prevista: metragemPrevista })
+      .update({ nome, valor, metragem_prevista: metragemParaSalvar })
       .eq('id', editandoTarefa.id)
       .eq('obra_id', Number(obraId));
 
@@ -940,7 +1034,7 @@ const ProducaoEletricidade = () => {
 
     setTarefas((prev) => prev.map((t) =>
       t.id === editandoTarefa.id
-        ? { ...t, nome, valor, metragemPrevista }
+        ? { ...t, nome, valor, metragemPrevista: metragemParaSalvar }
         : t
     ).sort(compararTarefa));
     setEditandoTarefa(null);
@@ -977,6 +1071,116 @@ const ProducaoEletricidade = () => {
     }
 
     setTarefas((prev) => prev.filter((t) => t.id !== tarefaId));
+    setSubtarefas((prev) => prev.filter((subtarefa) => subtarefa.tarefaId !== tarefaId));
+  };
+
+  const handleAdicionarSubtarefa = async (nome: string, metragemPrevista: number) => {
+    if (!obraId || !tarefaSubtarefasAtiva) {
+      return false;
+    }
+
+    const subtarefasTarefa = subtarefas.filter((subtarefa) => subtarefa.tarefaId === tarefaSubtarefasAtiva.id);
+    const { data, error } = await supabase
+      .from('producao_eletrica_subtarefas')
+      .insert({
+        obra_id: Number(obraId),
+        tarefa_id: tarefaSubtarefasAtiva.id,
+        nome,
+        metragem_prevista: metragemPrevista,
+        ordem: subtarefasTarefa.length + 1,
+      })
+      .select('id, tarefa_id, nome, metragem_prevista, ordem')
+      .single();
+
+    if (error || !data) {
+      toast({ title: 'Erro ao adicionar subtarefa', description: error?.message || 'Não foi possível salvar.', variant: 'destructive' });
+      return false;
+    }
+
+    const subtarefaNova: SubtarefaProducao = {
+      id: data.id,
+      tarefaId: data.tarefa_id,
+      nome: data.nome,
+      metragemPrevista: Number(data.metragem_prevista),
+      ordem: Number(data.ordem),
+    };
+    const metragemTotal = subtarefasTarefa.reduce((total, subtarefa) => total + subtarefa.metragemPrevista, metragemPrevista);
+    setSubtarefas((prev) => [...prev, subtarefaNova].sort((a, b) => a.ordem - b.ordem));
+    setTarefas((prev) => prev.map((tarefa) => tarefa.id === data.tarefa_id
+      ? { ...tarefa, metragemPrevista: metragemTotal }
+      : tarefa));
+    toast({ title: 'Subtarefa adicionada' });
+    return true;
+  };
+
+  const handleSalvarSubtarefa = async (id: string, nome: string, metragemPrevista: number) => {
+    if (!obraId) {
+      return false;
+    }
+    const subtarefaAtual = subtarefasPorId[id];
+    if (!subtarefaAtual) {
+      return false;
+    }
+
+    const { error } = await supabase
+      .from('producao_eletrica_subtarefas')
+      .update({ nome, metragem_prevista: metragemPrevista })
+      .eq('id', id)
+      .eq('tarefa_id', subtarefaAtual.tarefaId)
+      .eq('obra_id', Number(obraId));
+
+    if (error) {
+      toast({ title: 'Erro ao editar subtarefa', description: error.message, variant: 'destructive' });
+      return false;
+    }
+
+    const metragemTotal = subtarefas
+      .filter((subtarefa) => subtarefa.tarefaId === subtarefaAtual.tarefaId)
+      .reduce((total, subtarefa) => total + (subtarefa.id === id ? metragemPrevista : subtarefa.metragemPrevista), 0);
+    setSubtarefas((prev) => prev.map((subtarefa) => subtarefa.id === id
+      ? { ...subtarefa, nome, metragemPrevista }
+      : subtarefa));
+    setTarefas((prev) => prev.map((tarefa) => tarefa.id === subtarefaAtual.tarefaId
+      ? { ...tarefa, metragemPrevista: metragemTotal }
+      : tarefa));
+    toast({ title: 'Subtarefa atualizada' });
+    return true;
+  };
+
+  const handleExcluirSubtarefa = async (id: string) => {
+    if (!obraId) {
+      return false;
+    }
+    if (registros.some((registro) => registro.subtarefaId === id)) {
+      toast({ title: 'Não é possível excluir', description: 'A subtarefa já possui lançamentos.', variant: 'destructive' });
+      return false;
+    }
+    const subtarefaAtual = subtarefasPorId[id];
+    if (!subtarefaAtual) {
+      return false;
+    }
+
+    const { error } = await supabase
+      .from('producao_eletrica_subtarefas')
+      .delete()
+      .eq('id', id)
+      .eq('tarefa_id', subtarefaAtual.tarefaId)
+      .eq('obra_id', Number(obraId));
+
+    if (error) {
+      toast({ title: 'Erro ao excluir subtarefa', description: error.message, variant: 'destructive' });
+      return false;
+    }
+
+    const metragemTotal = subtarefas
+      .filter((subtarefa) => subtarefa.tarefaId === subtarefaAtual.tarefaId && subtarefa.id !== id)
+      .reduce((total, subtarefa) => total + subtarefa.metragemPrevista, 0);
+    setSubtarefas((prev) => prev.filter((subtarefa) => subtarefa.id !== id));
+    setTarefas((prev) => prev.map((tarefa) => tarefa.id === subtarefaAtual.tarefaId
+      ? { ...tarefa, metragemPrevista: metragemTotal }
+      : tarefa));
+    toast({ title: 'Subtarefa excluída' });
+    return true;
   };
 
   const handleSalvarLancamento = async () => {
@@ -992,13 +1196,17 @@ const ProducaoEletricidade = () => {
       ? dataLancamento
       : (dataInicioJaRegistrada || formDataInicio);
     const tarefaSelecionada = !formEhDiaria ? tarefasPorId[formTarefaId] : null;
+    const subtarefasDaTarefa = !formEhDiaria
+      ? subtarefas.filter((subtarefa) => subtarefa.tarefaId === formTarefaId)
+      : [];
+    const subtarefaSelecionada = formSubtarefaId ? subtarefasPorId[formSubtarefaId] : null;
     const finalizandoTarefa = !formEhDiaria && Boolean(formDataFim);
     const valorDiaria = eletricistasPorId[formEletricistaId]?.valorDiaria || 0;
 
     let metragem = formEhDiaria ? null : metragemCalculada;
 
     if (finalizandoTarefa) {
-      const restanteInfo = calcularMetragemRestante(formEletricistaId, formTarefaId);
+      const restanteInfo = calcularMetragemRestante(formTarefaId, formSubtarefaId || null);
       if (!restanteInfo) {
         toast({
           title: 'Metragem prevista obrigatória',
@@ -1048,6 +1256,18 @@ const ProducaoEletricidade = () => {
       return;
     }
 
+    if (!formEhDiaria && subtarefasDaTarefa.length > 0) {
+      const subtarefaAberta = subtarefasAbertas.some(({ subtarefa }) => subtarefa.id === formSubtarefaId);
+      if (!subtarefaSelecionada || subtarefaSelecionada.tarefaId !== formTarefaId || !subtarefaAberta) {
+        toast({
+          title: 'Subtarefa obrigatória',
+          description: 'Selecione uma subtarefa em aberto para registrar a produção.',
+          variant: 'destructive',
+        });
+        return;
+      }
+    }
+
     if (!formEhDiaria && formDataFim && formDataFim < dataInicioParaLancamento) {
       toast({
         title: 'Data de finalização inválida',
@@ -1066,6 +1286,7 @@ const ProducaoEletricidade = () => {
         data: dataLancamento,
         eletricista_id: formEletricistaId,
         tarefa_id: formEhDiaria ? null : formTarefaId,
+        subtarefa_id: formEhDiaria ? null : (formSubtarefaId || null),
         eh_diaria: formEhDiaria,
         fator_diaria: formEhDiaria ? fatorDiaria : 1,
         valor: formEhDiaria ? valorDiaria : null,
@@ -1074,7 +1295,7 @@ const ProducaoEletricidade = () => {
         metragem,
         observacao: formObservacao.trim() || null,
       })
-      .select('id, data, eletricista_id, tarefa_id, eh_diaria, fator_diaria, valor, data_inicio, data_fim, metragem, observacao')
+      .select('id, data, eletricista_id, tarefa_id, subtarefa_id, eh_diaria, fator_diaria, valor, data_inicio, data_fim, metragem, observacao')
       .single();
 
     if (error || !data) {
@@ -1092,6 +1313,7 @@ const ProducaoEletricidade = () => {
         data: normalizarDataISO(data.data),
         eletricistaId: data.eletricista_id,
         tarefaId: data.tarefa_id || null,
+        subtarefaId: data.subtarefa_id || null,
         ehDiaria: Boolean(data.eh_diaria),
         fatorDiaria: Number(data.fator_diaria || 1) === 0.5 ? 0.5 : 1,
         valor: data.valor === null || data.valor === undefined ? null : Number(data.valor),
@@ -1119,6 +1341,7 @@ const ProducaoEletricidade = () => {
       id: registro.id,
       eletricistaId: registro.eletricistaId,
       tarefaId: registro.tarefaId || '',
+      subtarefaId: registro.subtarefaId || '',
       ehDiaria: registro.ehDiaria,
       fatorDiaria: registro.fatorDiaria === 0.5 ? 0.5 : 1,
       valor: registro.valor === null || registro.valor === undefined ? '' : String(registro.valor),
@@ -1157,7 +1380,11 @@ const ProducaoEletricidade = () => {
     let metragem = editandoRegistro.ehDiaria ? null : metragemCalculada;
 
     if (finalizandoTarefa) {
-      const restanteInfo = calcularMetragemRestante(editandoRegistro.eletricistaId, editandoRegistro.tarefaId, editandoRegistro.id);
+      const restanteInfo = calcularMetragemRestante(
+        editandoRegistro.tarefaId,
+        editandoRegistro.subtarefaId || null,
+        editandoRegistro.id
+      );
       if (!restanteInfo) {
         toast({
           title: 'Metragem prevista obrigatória',
@@ -1177,6 +1404,17 @@ const ProducaoEletricidade = () => {
         description: editandoRegistro.ehDiaria
           ? 'Selecione o eletricista.'
           : 'Selecione eletricista, serviço e data de início.',
+        variant: 'destructive',
+      });
+      return;
+    }
+
+    const subtarefasDaTarefa = subtarefas.filter((subtarefa) => subtarefa.tarefaId === editandoRegistro.tarefaId);
+    if (!editandoRegistro.ehDiaria && subtarefasDaTarefa.length > 0
+      && !subtarefasDaTarefa.some((subtarefa) => subtarefa.id === editandoRegistro.subtarefaId)) {
+      toast({
+        title: 'Subtarefa obrigatória',
+        description: 'Selecione a subtarefa deste lançamento.',
         variant: 'destructive',
       });
       return;
@@ -1207,6 +1445,7 @@ const ProducaoEletricidade = () => {
       .update({
         eletricista_id: editandoRegistro.eletricistaId,
         tarefa_id: editandoRegistro.ehDiaria ? null : editandoRegistro.tarefaId,
+        subtarefa_id: editandoRegistro.ehDiaria ? null : (editandoRegistro.subtarefaId || null),
         eh_diaria: editandoRegistro.ehDiaria,
         fator_diaria: editandoRegistro.ehDiaria ? fatorDiaria : 1,
         valor: editandoRegistro.ehDiaria ? valorDiaria : null,
@@ -1217,7 +1456,7 @@ const ProducaoEletricidade = () => {
       })
       .eq('id', editandoRegistro.id)
       .eq('obra_id', Number(obraId))
-      .select('id, data, eletricista_id, tarefa_id, eh_diaria, fator_diaria, valor, data_inicio, data_fim, metragem, observacao')
+      .select('id, data, eletricista_id, tarefa_id, subtarefa_id, eh_diaria, fator_diaria, valor, data_inicio, data_fim, metragem, observacao')
       .single();
 
     if (error || !data) {
@@ -1235,6 +1474,7 @@ const ProducaoEletricidade = () => {
             ...registro,
             eletricistaId: data.eletricista_id,
             tarefaId: data.tarefa_id || null,
+            subtarefaId: data.subtarefa_id || null,
             ehDiaria: Boolean(data.eh_diaria),
             fatorDiaria: Number(data.fator_diaria || 1) === 0.5 ? 0.5 : 1,
             valor: data.valor === null || data.valor === undefined ? null : Number(data.valor),
@@ -1644,12 +1884,26 @@ const ProducaoEletricidade = () => {
                 Adicionar
               </Button>
             </div>
+            <label className="flex items-start gap-2 rounded-md border px-3 py-2 text-sm">
+              <input
+                type="checkbox"
+                className="mt-1"
+                checked={criarComSubtarefas}
+                onChange={(event) => setCriarComSubtarefas(event.target.checked)}
+              />
+              <span>
+                <span className="font-medium">Criar com subtarefas</span>
+                <span className="block text-xs text-muted-foreground">
+                  Após salvar, você poderá cadastrar as subtarefas e suas metas.
+                </span>
+              </span>
+            </label>
 
             <div className="space-y-2 overflow-y-auto pr-1 min-h-0 flex-1">
               {tarefas.length === 0 ? (
                 <p className="text-sm text-muted-foreground">Nenhuma tarefa cadastrada.</p>
               ) : (
-                tarefasComStatus.map(({ tarefa, iniciada, concluida }, idx) => {
+                tarefasComStatus.map(({ tarefa, iniciada, concluida, subtarefas: subtarefasTarefa }, idx) => {
                   const primeiraConcluida = concluida
                     && tarefasComStatus[idx - 1]
                     && !tarefasComStatus[idx - 1].concluida;
@@ -1683,7 +1937,16 @@ const ProducaoEletricidade = () => {
                             inputMode="decimal"
                             value={editandoTarefa.metragemPrevista}
                             onChange={(e) => setEditandoTarefa({ ...editandoTarefa, metragemPrevista: e.target.value })}
+                            disabled={subtarefas.some((subtarefa) => subtarefa.tarefaId === tarefa.id)}
+                            title={subtarefas.some((subtarefa) => subtarefa.tarefaId === tarefa.id)
+                              ? 'A meta total é calculada pela soma das subtarefas'
+                              : undefined}
                           />
+                          {subtarefas.some((subtarefa) => subtarefa.tarefaId === tarefa.id) && (
+                            <p className="text-xs text-muted-foreground sm:col-span-5">
+                              A meta total é calculada pela soma das metas das subtarefas.
+                            </p>
+                          )}
                           <Button variant="ghost" size="icon" onClick={handleSalvarEdicaoTarefa}>
                             <Check className="h-4 w-4 text-green-600" />
                           </Button>
@@ -1700,6 +1963,11 @@ const ProducaoEletricidade = () => {
                           <div>
                             <div className="flex items-center gap-2 flex-wrap">
                               <p className="font-medium break-words">{tarefa.nome}</p>
+                              {subtarefasTarefa.length > 0 && (
+                                <span className="rounded-full bg-blue-100 px-2 py-0.5 text-[10px] font-semibold text-blue-800">
+                                  Subtarefas {subtarefasTarefa.filter(({ concluida: concluidaSubtarefa }) => concluidaSubtarefa).length}/{subtarefasTarefa.length}
+                                </span>
+                              )}
                               {concluida && (
                                 <span className="inline-flex items-center gap-1 rounded-full bg-green-600 px-2 py-0.5 text-[10px] font-semibold uppercase text-white">
                                   <Check className="h-3 w-3" />
@@ -1712,6 +1980,13 @@ const ProducaoEletricidade = () => {
                             </p>
                           </div>
                           <div className="flex items-center gap-1 self-end sm:self-auto">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => setTarefaSubtarefasAtiva(tarefa)}
+                            >
+                              Subtarefas ({subtarefasTarefa.length})
+                            </Button>
                             <Button
                               variant="ghost"
                               size="icon"
@@ -1738,6 +2013,26 @@ const ProducaoEletricidade = () => {
           </div>
         </DialogContent>
       </Dialog>
+
+      {tarefaSubtarefasAtual && (
+        <SubtarefasManager
+          open={Boolean(tarefaSubtarefasAtiva)}
+          onOpenChange={(open) => {
+            if (!open) {
+              setTarefaSubtarefasAtiva(null);
+            }
+          }}
+          tarefaNome={tarefaSubtarefasAtual.nome}
+          metragemTotal={tarefaSubtarefasAtual.metragemPrevista}
+          subtarefas={subtarefas
+            .filter((subtarefa) => subtarefa.tarefaId === tarefaSubtarefasAtual.id)
+            .sort((a, b) => a.ordem - b.ordem)}
+          subtarefasEmUso={subtarefasEmUso}
+          onAdicionar={handleAdicionarSubtarefa}
+          onSalvar={handleSalvarSubtarefa}
+          onExcluir={handleExcluirSubtarefa}
+        />
+      )}
 
       <Dialog open={showLancarDialog} onOpenChange={setShowLancarDialog}>
         <DialogContent className="w-[95vw] max-w-2xl h-[86vh] sm:h-[88vh] max-h-[92vh] overflow-hidden flex flex-col">
@@ -1780,6 +2075,7 @@ const ProducaoEletricidade = () => {
                         onChange={() => {
                           setFormEhDiaria(true);
                           setFormTarefaId('');
+                          setFormSubtarefaId('');
                           setFormDataFim('');
                           setFormMetragem('');
                           setFormFatorDiaria(1);
@@ -1793,6 +2089,8 @@ const ProducaoEletricidade = () => {
                         checked={formEhDiaria && formFatorDiaria === 0.5}
                         onChange={() => {
                           setFormEhDiaria(true);
+                          setFormTarefaId('');
+                          setFormSubtarefaId('');
                           setFormFatorDiaria(0.5);
                         }}
                       />
@@ -1819,7 +2117,15 @@ const ProducaoEletricidade = () => {
 
                 <div>
                   <Label>Serviço</Label>
-                  <Select value={formTarefaId} onValueChange={setFormTarefaId} disabled={formEhDiaria || tarefasAbertas.length === 0}>
+                  <Select
+                    value={formTarefaId}
+                    onValueChange={(value) => {
+                      setFormTarefaId(value);
+                      const primeiraSubtarefaAberta = subtarefasAbertas.find(({ subtarefa }) => subtarefa.tarefaId === value);
+                      setFormSubtarefaId(primeiraSubtarefaAberta?.subtarefa.id || '');
+                    }}
+                    disabled={formEhDiaria || tarefasAbertas.length === 0}
+                  >
                     <SelectTrigger>
                       <SelectValue placeholder={formEhDiaria ? 'Não se aplica para diária' : (tarefasAbertas.length === 0 ? 'Nenhuma tarefa em aberto' : 'Selecione')} />
                     </SelectTrigger>
@@ -1837,8 +2143,32 @@ const ProducaoEletricidade = () => {
                   </Select>
                 </div>
 
+                {!formEhDiaria && subtarefasDaTarefaSelecionada.length > 0 && (
+                  <div>
+                    <Label>Subtarefa</Label>
+                    <Select value={formSubtarefaId} onValueChange={setFormSubtarefaId}>
+                      <SelectTrigger>
+                        <SelectValue placeholder="Selecione uma subtarefa em aberto" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {subtarefasAbertas
+                          .filter(({ subtarefa }) => subtarefa.tarefaId === formTarefaId)
+                          .map(({ subtarefa, iniciada }) => (
+                            <SelectItem
+                              key={subtarefa.id}
+                              value={subtarefa.id}
+                              className={iniciada ? 'bg-yellow-100 focus:bg-yellow-100 focus:text-foreground data-[highlighted]:bg-yellow-100 data-[highlighted]:text-foreground' : ''}
+                            >
+                              {subtarefa.nome}
+                            </SelectItem>
+                          ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                )}
+
                 <div>
-                  <Label>Início da tarefa</Label>
+                  <Label>Início da {subtarefasDaTarefaSelecionada.length > 0 ? 'subtarefa' : 'tarefa'}</Label>
                   <Input
                     type="date"
                     value={formDataInicio}
@@ -1847,7 +2177,7 @@ const ProducaoEletricidade = () => {
                   />
                   {!formEhDiaria && dataInicioJaRegistrada && (
                     <p className="mt-1 text-xs text-muted-foreground">
-                      Tarefa já iniciada em {format(parseISO(dataInicioJaRegistrada), 'dd/MM/yyyy')}. Para alterar, edite o lançamento desse dia.
+                      {subtarefasDaTarefaSelecionada.length > 0 ? 'Subtarefa' : 'Tarefa'} já iniciada em {format(parseISO(dataInicioJaRegistrada), 'dd/MM/yyyy')}. Para alterar, edite o lançamento desse dia.
                     </p>
                   )}
                   {formEhDiaria && (
@@ -1858,7 +2188,7 @@ const ProducaoEletricidade = () => {
                 </div>
 
                 <div>
-                  <Label>Finalizar tarefa (opcional)</Label>
+                  <Label>Finalizar {subtarefasDaTarefaSelecionada.length > 0 ? 'subtarefa' : 'tarefa'} (opcional)</Label>
                   <Input
                     type="date"
                     value={formDataFim}
@@ -1879,7 +2209,7 @@ const ProducaoEletricidade = () => {
                   />
                   {!formEhDiaria && formDataFim && (
                     <p className="mt-1 text-xs text-muted-foreground">
-                      Com data final informada, a metragem deste lançamento será preenchida automaticamente com o restante da tarefa.
+                      Com data final informada, a metragem deste lançamento será preenchida automaticamente com o restante da {subtarefasDaTarefaSelecionada.length > 0 ? 'subtarefa' : 'tarefa'}.
                     </p>
                   )}
                 </div>
@@ -1940,6 +2270,7 @@ const ProducaoEletricidade = () => {
                                   ...prev,
                                   ehDiaria: true,
                                   tarefaId: '',
+                                  subtarefaId: '',
                                   dataFim: '',
                                   metragem: '',
                                   valor: prev.valor || '',
@@ -1956,6 +2287,7 @@ const ProducaoEletricidade = () => {
                                   ...prev,
                                   ehDiaria: true,
                                   tarefaId: '',
+                                  subtarefaId: '',
                                   dataFim: '',
                                   metragem: '',
                                   valor: prev.valor || '',
@@ -1991,7 +2323,11 @@ const ProducaoEletricidade = () => {
                             <Label className="text-xs">Serviço</Label>
                             <Select
                               value={editandoRegistro.tarefaId}
-                              onValueChange={(value) => setEditandoRegistro((prev) => prev ? { ...prev, tarefaId: value } : prev)}
+                              onValueChange={(value) => setEditandoRegistro((prev) => {
+                                if (!prev) return prev;
+                                const primeiraSubtarefa = subtarefas.find((subtarefa) => subtarefa.tarefaId === value);
+                                return { ...prev, tarefaId: value, subtarefaId: primeiraSubtarefa?.id || '' };
+                              })}
                               disabled={editandoRegistro.ehDiaria}
                             >
                               <SelectTrigger>
@@ -2006,6 +2342,29 @@ const ProducaoEletricidade = () => {
                               </SelectContent>
                             </Select>
                           </div>
+
+                          {!editandoRegistro.ehDiaria && subtarefas.some((subtarefa) => subtarefa.tarefaId === editandoRegistro.tarefaId) && (
+                            <div>
+                              <Label className="text-xs">Subtarefa</Label>
+                              <Select
+                                value={editandoRegistro.subtarefaId}
+                                onValueChange={(value) => setEditandoRegistro((prev) => prev ? { ...prev, subtarefaId: value } : prev)}
+                              >
+                                <SelectTrigger>
+                                  <SelectValue placeholder="Selecione a subtarefa" />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  {subtarefas
+                                    .filter((subtarefa) => subtarefa.tarefaId === editandoRegistro.tarefaId)
+                                    .map((subtarefa) => (
+                                      <SelectItem key={subtarefa.id} value={subtarefa.id}>
+                                        {subtarefa.nome}
+                                      </SelectItem>
+                                    ))}
+                                </SelectContent>
+                              </Select>
+                            </div>
+                          )}
 
                           <div>
                             <Label className="text-xs">Início</Label>
@@ -2067,7 +2426,7 @@ const ProducaoEletricidade = () => {
                             />
                             {!editandoRegistro.ehDiaria && editandoRegistro.dataFim && (
                               <p className="mt-1 text-[11px] text-muted-foreground">
-                                Com data final informada, a metragem será ajustada automaticamente para o restante da tarefa.
+                                Com data final informada, a metragem será ajustada automaticamente para o restante da subtarefa.
                               </p>
                             )}
                           </div>
@@ -2096,6 +2455,7 @@ const ProducaoEletricidade = () => {
                         <div className="min-w-0">
                           <p className="font-medium break-words">
                             {eletricistasPorId[registro.eletricistaId]?.nome || 'Eletricista removido'} - {registro.ehDiaria ? 'DIÁRIA' : (tarefasPorId[registro.tarefaId || '']?.nome || 'Serviço removido')}
+                            {registro.subtarefaId && subtarefasPorId[registro.subtarefaId] ? ` / ${subtarefasPorId[registro.subtarefaId].nome}` : ''}
                           </p>
                           <p className="text-sm text-muted-foreground break-words">
                             Início: {format(parseISO(registro.dataInicio), 'dd/MM/yyyy')}

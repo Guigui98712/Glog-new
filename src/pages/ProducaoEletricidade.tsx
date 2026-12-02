@@ -14,7 +14,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { Trash2, Plus, ArrowLeft, ClipboardList, Check, X, Pencil, Users, ChevronLeft, ChevronRight, FileDown } from 'lucide-react';
+import { Trash2, Plus, ArrowLeft, ClipboardList, Check, X, Pencil, Copy, Users, ChevronLeft, ChevronRight, FileDown } from 'lucide-react';
 import { useToast } from '@/components/ui/use-toast';
 import { addMonths, endOfMonth, format, parseISO, startOfMonth, subMonths } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
@@ -991,6 +991,99 @@ const ProducaoEletricidade = () => {
       setTarefaSubtarefasAtiva(tarefaCriada);
       setCriarComSubtarefas(false);
     }
+  };
+
+  const handleDuplicarTarefa = async (tarefa: EletricaTarefa) => {
+    if (!obraId) {
+      return;
+    }
+
+    const nome = `${tarefa.nome} 2`;
+    const proximaOrdem = tarefas.length === 0 ? 1 : Math.max(...tarefas.map((item) => item.ordem)) + 1;
+    const subtarefasOriginais = subtarefas.filter((subtarefa) => subtarefa.tarefaId === tarefa.id);
+
+    const { data, error } = await supabase
+      .from('producao_eletrica_tarefas')
+      .insert({
+        obra_id: Number(obraId),
+        nome,
+        valor: tarefa.valor,
+        metragem_prevista: tarefa.metragemPrevista,
+        ordem: proximaOrdem,
+      })
+      .select('id, nome, valor, metragem_prevista, ordem')
+      .single();
+
+    if (error || !data) {
+      toast({
+        title: 'Erro ao copiar tarefa',
+        description: error?.message || 'Não foi possível criar a cópia.',
+        variant: 'destructive',
+      });
+      return;
+    }
+
+    let subtarefasCopiadas: SubtarefaProducao[] = [];
+    if (subtarefasOriginais.length > 0) {
+      const { data: dadosSubtarefas, error: erroSubtarefas } = await supabase
+        .from('producao_eletrica_subtarefas')
+        .insert(subtarefasOriginais.map((subtarefa) => ({
+          obra_id: Number(obraId),
+          tarefa_id: data.id,
+          nome: subtarefa.nome,
+          metragem_prevista: subtarefa.metragemPrevista,
+          ordem: subtarefa.ordem,
+        })))
+        .select('id, tarefa_id, nome, metragem_prevista, ordem');
+
+      if (erroSubtarefas || !dadosSubtarefas || dadosSubtarefas.length !== subtarefasOriginais.length) {
+        const { error: erroAoRemoverCopia } = await supabase
+          .from('producao_eletrica_tarefas')
+          .delete()
+          .eq('id', data.id)
+          .eq('obra_id', Number(obraId));
+        const descricaoErro = erroSubtarefas?.message || 'Não foi possível copiar todas as subtarefas.';
+        toast({
+          title: 'Erro ao copiar tarefa',
+          description: erroAoRemoverCopia
+            ? `${descricaoErro} A tarefa incompleta também não pôde ser removida: ${erroAoRemoverCopia.message}`
+            : descricaoErro,
+          variant: 'destructive',
+        });
+        if (erroAoRemoverCopia) {
+          await carregarDados();
+        }
+        return;
+      }
+
+      subtarefasCopiadas = dadosSubtarefas.map((subtarefa) => ({
+        id: subtarefa.id,
+        tarefaId: subtarefa.tarefa_id,
+        nome: subtarefa.nome,
+        metragemPrevista: Number(subtarefa.metragem_prevista),
+        ordem: Number(subtarefa.ordem),
+      }));
+    }
+
+    const tarefaCopiada: EletricaTarefa = {
+      id: data.id,
+      nome: data.nome,
+      valor: Number(data.valor || 0),
+      metragemPrevista: Number(data.metragem_prevista || 0),
+      ordem: Number(data.ordem || 0),
+    };
+    setTarefas((prev) => [...prev, tarefaCopiada].sort(compararTarefa));
+    setSubtarefas((prev) => [...prev, ...subtarefasCopiadas].sort((a, b) => a.ordem - b.ordem));
+    setEditandoTarefa({
+      id: tarefaCopiada.id,
+      nome: tarefaCopiada.nome,
+      valor: String(tarefaCopiada.valor),
+      metragemPrevista: String(tarefaCopiada.metragemPrevista),
+    });
+    toast({
+      title: 'Tarefa copiada',
+      description: 'A cópia foi criada com suas subtarefas. Altere o nome e salve.',
+    });
   };
 
   const handleSalvarEdicaoTarefa = async () => {
@@ -1986,6 +2079,15 @@ const ProducaoEletricidade = () => {
                               onClick={() => setTarefaSubtarefasAtiva(tarefa)}
                             >
                               Subtarefas ({subtarefasTarefa.length})
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              onClick={() => handleDuplicarTarefa(tarefa)}
+                              title="Copiar tarefa e subtarefas"
+                              aria-label={`Copiar tarefa ${tarefa.nome} e suas subtarefas`}
+                            >
+                              <Copy className="h-4 w-4 text-gray-600" />
                             </Button>
                             <Button
                               variant="ghost"

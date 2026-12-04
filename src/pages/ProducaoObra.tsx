@@ -22,7 +22,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { ArrowLeft, Plus, Trash2, Users, ClipboardList, ChevronLeft, ChevronRight, Pencil, Check, X, FileSpreadsheet, ArrowUp, ArrowDown, FileText, RefreshCw, Archive, RotateCcw, MoreHorizontal } from 'lucide-react';
+import { ArrowLeft, Plus, Trash2, Users, ClipboardList, ChevronLeft, ChevronRight, Pencil, Check, X, FileSpreadsheet, ArrowUp, ArrowDown, FileText, RefreshCw, Archive, RotateCcw, MoreHorizontal, CalendarDays, List } from 'lucide-react';
 import { useToast } from '@/components/ui/use-toast';
 import {
   endOfMonth,
@@ -357,6 +357,7 @@ const ProducaoObra = () => {
   });
   const [pedreiroResumoSelecionadoId, setPedreiroResumoSelecionadoId] = useState<string>('');
   const [dataResumoSelecionada, setDataResumoSelecionada] = useState<Date | null>(null);
+  const [visualizacaoResumoProducao, setVisualizacaoResumoProducao] = useState<'calendario' | 'lista'>('calendario');
   const [mesResumoAtivo, setMesResumoAtivo] = useState<Date>(() => {
     const hoje = new Date();
     return new Date(hoje.getFullYear(), hoje.getMonth(), 1);
@@ -828,6 +829,41 @@ const ProducaoObra = () => {
   const pedreiroResumoSelecionadoNome = useMemo(() => {
     return pedreiros.find((pedreiro) => pedreiro.id === pedreiroResumoSelecionadoId)?.nome || '';
   }, [pedreiros, pedreiroResumoSelecionadoId]);
+
+  const diasResumoProducao = useMemo(() => {
+    const inicioMes = format(startOfMonth(mesResumoAtivo), 'yyyy-MM-dd');
+    const fimMes = format(endOfMonth(mesResumoAtivo), 'yyyy-MM-dd');
+    const registrosPorData = new Map<string, ProducaoRegistro[]>();
+
+    registros.forEach((registro) => {
+      if (
+        registro.pedreiroId !== pedreiroResumoSelecionadoId
+        || registro.data < inicioMes
+        || registro.data > fimMes
+      ) {
+        return;
+      }
+
+      const registrosDoDia = registrosPorData.get(registro.data) || [];
+      registrosDoDia.push(registro);
+      registrosPorData.set(registro.data, registrosDoDia);
+    });
+
+    return Array.from({ length: endOfMonth(mesResumoAtivo).getDate() }, (_, index) => {
+      const data = new Date(mesResumoAtivo.getFullYear(), mesResumoAtivo.getMonth(), index + 1);
+      const dataStr = format(data, 'yyyy-MM-dd');
+      const registrosDoDia = registrosPorData.get(dataStr) || [];
+
+      return {
+        data,
+        dataStr,
+        registros: registrosDoDia,
+        totalQuantidade: registrosDoDia.reduce((total, registro) => total + registro.quantidade, 0),
+        ehFalta: registrosDoDia.some(isRegistroFalta),
+        ehFeriado: feriados.some((feriado) => feriado.data === dataStr),
+      };
+    }).filter((dia) => dia.data.getDay() !== 0 && dia.data.getDay() !== 6 && !dia.ehFeriado);
+  }, [mesResumoAtivo, registros, pedreiroResumoSelecionadoId, feriados]);
 
   const handleAbrirLancamento = (date: Date) => {
     setSelectedDate(date);
@@ -3629,25 +3665,11 @@ const ProducaoObra = () => {
       <Card className="p-4 md:p-6">
         <div className="flex flex-col gap-3 mb-4">
           <h3 className="text-base md:text-lg font-semibold">
-            Calendário de Produção
+            {visualizacaoResumoProducao === 'calendario' ? 'Calendário de Produção' : 'Produção diária em lista'}
           </h3>
           <p className="text-sm text-gray-500">
-            Selecione um pedreiro para visualizar os dias com produção e clique no dia para ver o resumo.
+            Selecione um pedreiro e alterne entre o calendário e a lista com todos os dias do mês.
           </p>
-          <div className="flex flex-wrap items-center gap-4 text-xs text-gray-600">
-            <span className="inline-flex items-center gap-2">
-              <span className="h-2.5 w-2.5 rounded-full bg-primary" />
-              Produção
-            </span>
-            <span className="inline-flex items-center gap-2">
-              <span className="h-2.5 w-2.5 rounded-full bg-orange-400" />
-              Feriado
-            </span>
-            <span className="inline-flex items-center gap-2">
-              <span className="h-2.5 w-2.5 rounded-full bg-red-500" />
-              Falta
-            </span>
-          </div>
         </div>
 
         <div className="space-y-4">
@@ -3680,33 +3702,40 @@ const ProducaoObra = () => {
               </Select>
             </div>
 
-            <Button
-              variant="outline"
-              onClick={handleGerarPdfMensalPedreiro}
-              disabled={!pedreiroResumoSelecionadoId || pedreirosResumoDisponiveis.length === 0}
-              className="w-full sm:w-auto"
-              title={pedreirosResumoDisponiveis.length === 0 ? 'Sem produção no mês para gerar PDF' : 'Gerar PDF mensal'}
-            >
-              <FileText className="h-4 w-4 mr-2" />
-              {pedreirosResumoDisponiveis.length === 0 ? 'PDF indisponível' : 'PDF'}
-            </Button>
-          </div>
-
-          <div className="flex justify-center overflow-x-auto">
-            <Calendar
-              locale="pt-BR"
-              value={dataResumoSelecionada}
-              className="producao-calendar"
-              onClickDay={setDataResumoSelecionada}
-              onActiveStartDateChange={({ activeStartDate }) => {
-                if (!activeStartDate) {
-                  return;
-                }
-
-                setMesResumoAtivo(new Date(activeStartDate.getFullYear(), activeStartDate.getMonth(), 1));
-              }}
-              tileClassName={tileClassNameResumoProducao}
-            />
+            <div className="grid grid-cols-2 gap-2 sm:flex sm:w-auto">
+              <div className="col-span-2 grid grid-cols-2 rounded-md border p-1 sm:col-span-1">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={visualizacaoResumoProducao === 'calendario' ? 'default' : 'ghost'}
+                  aria-pressed={visualizacaoResumoProducao === 'calendario'}
+                  onClick={() => setVisualizacaoResumoProducao('calendario')}
+                >
+                  <CalendarDays className="mr-2 h-4 w-4" />
+                  Calendário
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={visualizacaoResumoProducao === 'lista' ? 'default' : 'ghost'}
+                  aria-pressed={visualizacaoResumoProducao === 'lista'}
+                  onClick={() => setVisualizacaoResumoProducao('lista')}
+                >
+                  <List className="mr-2 h-4 w-4" />
+                  Lista
+                </Button>
+              </div>
+              <Button
+                variant="outline"
+                onClick={handleGerarPdfMensalPedreiro}
+                disabled={!pedreiroResumoSelecionadoId || pedreirosResumoDisponiveis.length === 0}
+                className="col-span-2 w-full sm:col-span-1 sm:w-auto"
+                title={pedreirosResumoDisponiveis.length === 0 ? 'Sem produção no mês para gerar PDF' : 'Gerar PDF mensal'}
+              >
+                <FileText className="h-4 w-4 mr-2" />
+                {pedreirosResumoDisponiveis.length === 0 ? 'PDF indisponível' : 'PDF'}
+              </Button>
+            </div>
           </div>
 
           <div className="border rounded-lg p-4 space-y-3">
@@ -3715,45 +3744,189 @@ const ProducaoObra = () => {
                 ? `Pedreiro selecionado: ${pedreiroResumoSelecionadoNome}`
                 : 'Selecione um pedreiro'}
             </p>
-            <p className="text-sm text-gray-500 capitalize">
-              Mês exibido: {format(mesResumoAtivo, "MMMM 'de' yyyy", { locale: ptBR })}
-            </p>
-
-            {!dataResumoSelecionada ? (
-              <p className="text-sm text-gray-500">Clique em um dia do calendário para ver a produção.</p>
-            ) : registrosResumoDataSelecionada.length === 0 ? (
-              <p className="text-sm text-gray-500">
-                Sem produção para {pedreiroResumoSelecionadoNome} em {format(dataResumoSelecionada, 'dd/MM/yyyy')}.
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-sm text-gray-500 capitalize">
+                Mês exibido: {format(mesResumoAtivo, "MMMM 'de' yyyy", { locale: ptBR })}
               </p>
-            ) : (
-              <div className="space-y-2">
-                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-                  <p className="font-medium text-sm md:text-base">
-                    Produção de {format(dataResumoSelecionada, 'dd/MM/yyyy')}
-                  </p>
-                  <p className="text-sm text-gray-600">
-                    Total do dia: {totalQuantidadeResumoDiaSelecionado.toLocaleString('pt-BR')}
-                  </p>
+              {visualizacaoResumoProducao === 'lista' && (
+                <div className="flex gap-1">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon"
+                    aria-label="Mês anterior"
+                    onClick={() => {
+                      setMesResumoAtivo(subMonths(mesResumoAtivo, 1));
+                      setDataResumoSelecionada(null);
+                    }}
+                  >
+                    <ChevronLeft className="h-4 w-4" />
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon"
+                    aria-label="Próximo mês"
+                    onClick={() => {
+                      setMesResumoAtivo(addMonths(mesResumoAtivo, 1));
+                      setDataResumoSelecionada(null);
+                    }}
+                  >
+                    <ChevronRight className="h-4 w-4" />
+                  </Button>
                 </div>
+              )}
+            </div>
 
-                <div className="space-y-2">
-                  {registrosResumoDataSelecionada.map((registro) => (
-                    <div key={registro.id} className="rounded-md border p-3 bg-gray-50">
-                      <p className="text-sm font-medium">
-                        {tarefasProducaoPorId[registro.tarefaId] || 'Serviço não identificado'}
+            {visualizacaoResumoProducao === 'calendario' ? (
+              <>
+                <div className="flex flex-wrap items-center gap-4 text-xs text-gray-600">
+                  <span className="inline-flex items-center gap-2">
+                    <span className="h-2.5 w-2.5 rounded-full bg-primary" />
+                    Produção
+                  </span>
+                  <span className="inline-flex items-center gap-2">
+                    <span className="h-2.5 w-2.5 rounded-full bg-orange-400" />
+                    Feriado
+                  </span>
+                  <span className="inline-flex items-center gap-2">
+                    <span className="h-2.5 w-2.5 rounded-full bg-red-500" />
+                    Falta
+                  </span>
+                </div>
+                <div className="flex justify-center overflow-x-auto">
+                  <Calendar
+                    locale="pt-BR"
+                    activeStartDate={mesResumoAtivo}
+                    value={dataResumoSelecionada}
+                    className="producao-calendar"
+                    onClickDay={setDataResumoSelecionada}
+                    onActiveStartDateChange={({ activeStartDate }) => {
+                      if (!activeStartDate) {
+                        return;
+                      }
+
+                      setMesResumoAtivo(new Date(activeStartDate.getFullYear(), activeStartDate.getMonth(), 1));
+                    }}
+                    tileClassName={tileClassNameResumoProducao}
+                  />
+                </div>
+                {!dataResumoSelecionada ? (
+                  <p className="text-sm text-gray-500">Clique em um dia do calendário para ver a produção.</p>
+                ) : registrosResumoDataSelecionada.length === 0 ? (
+                  <p className="text-sm text-gray-500">
+                    Sem produção para {pedreiroResumoSelecionadoNome} em {format(dataResumoSelecionada, 'dd/MM/yyyy')}.
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                      <p className="font-medium text-sm md:text-base">
+                        Produção de {format(dataResumoSelecionada, 'dd/MM/yyyy')}
                       </p>
                       <p className="text-sm text-gray-600">
-                        Quantidade: {registro.quantidade.toLocaleString('pt-BR')}
+                        Total do dia: {totalQuantidadeResumoDiaSelecionado.toLocaleString('pt-BR')}
                       </p>
-                      {registro.pavimento && (
-                        <p className="text-xs text-gray-500">Pavimento: {registro.pavimento}</p>
-                      )}
-                      {registro.observacao && (
-                        <p className="text-xs text-gray-500">Obs: {registro.observacao}</p>
+                    </div>
+
+                    <div className="space-y-2">
+                      {registrosResumoDataSelecionada.map((registro) => (
+                        <div key={registro.id} className="rounded-md border p-3 bg-gray-50">
+                          <p className="text-sm font-medium">
+                            {tarefasProducaoPorId[registro.tarefaId] || 'Serviço não identificado'}
+                          </p>
+                          <p className="text-sm text-gray-600">
+                            Quantidade: {registro.quantidade.toLocaleString('pt-BR')}
+                          </p>
+                          {registro.pavimento && (
+                            <p className="text-xs text-gray-500">Pavimento: {registro.pavimento}</p>
+                          )}
+                          {registro.observacao && (
+                            <p className="text-xs text-gray-500">Obs: {registro.observacao}</p>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </>
+            ) : (
+              <div className="space-y-2">
+                {diasResumoProducao.map((dia) => {
+                  const status = !pedreiroResumoSelecionadoId
+                    ? 'Selecione um pedreiro'
+                    : dia.ehFalta
+                      ? 'Falta'
+                      : dia.ehFeriado
+                        ? 'Feriado'
+                        : dia.registros.length > 0
+                          ? 'Produção'
+                          : 'Sem produção';
+                  const classeStatus = dia.ehFalta
+                    ? 'bg-red-100 text-red-700'
+                    : dia.ehFeriado
+                      ? 'bg-orange-100 text-orange-700'
+                      : dia.registros.length > 0
+                        ? 'bg-primary/10 text-primary'
+                        : 'bg-gray-100 text-gray-600';
+
+                  return (
+                    <div key={dia.dataStr} className="rounded-md border p-3">
+                      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                        <p className="font-medium capitalize">
+                          {format(dia.data, "EEEE, dd 'de' MMMM", { locale: ptBR })}
+                        </p>
+                        <div className="flex items-center gap-3">
+                          <span className={`rounded-full px-2 py-1 text-xs font-medium ${classeStatus}`}>
+                            {status}
+                          </span>
+                          {pedreiroResumoSelecionadoId && dia.registros.length > 0 && (
+                            <span className="text-sm text-gray-600">
+                              Total: {dia.totalQuantidade.toLocaleString('pt-BR')}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      {!pedreiroResumoSelecionadoId ? (
+                        <p className="mt-2 text-sm text-gray-500">Selecione um pedreiro para ver os lançamentos.</p>
+                      ) : dia.registros.length === 0 ? (
+                        <p className="mt-2 text-sm text-gray-500">Sem produção registrada neste dia.</p>
+                      ) : (
+                        <div className="mt-3 space-y-2">
+                          {dia.registros.map((registro) => (
+                            <div key={registro.id} className="rounded-md bg-gray-50 p-3">
+                              {isRegistroFalta(registro) ? (
+                                <>
+                                  <p className="text-sm font-medium">Falta</p>
+                                  {getMotivoFalta(registro.observacao || '') && (
+                                    <p className="text-xs text-gray-500">
+                                      Motivo: {getMotivoFalta(registro.observacao || '')}
+                                    </p>
+                                  )}
+                                </>
+                              ) : (
+                                <>
+                                  <p className="text-sm font-medium">
+                                    {tarefasProducaoPorId[registro.tarefaId] || 'Serviço não identificado'}
+                                  </p>
+                                  <p className="text-sm text-gray-600">
+                                    Quantidade: {registro.quantidade.toLocaleString('pt-BR')}
+                                  </p>
+                                  {registro.pavimento && (
+                                    <p className="text-xs text-gray-500">Pavimento: {registro.pavimento}</p>
+                                  )}
+                                  {registro.observacao && (
+                                    <p className="text-xs text-gray-500">Obs: {registro.observacao}</p>
+                                  )}
+                                </>
+                              )}
+                            </div>
+                          ))}
+                        </div>
                       )}
                     </div>
-                  ))}
-                </div>
+                  );
+                })}
               </div>
             )}
           </div>

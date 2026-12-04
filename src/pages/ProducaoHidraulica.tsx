@@ -491,6 +491,9 @@ const ProducaoHidraulica = () => {
       });
 
       const metragemMes = registrosNoMes.reduce((acc, r) => acc + (r.metragem || 0), 0);
+      const metragemAcumulada = registrosTarefaTodos
+        .filter((r) => r.data <= fimMesIso)
+        .reduce((acc, r) => acc + (r.metragem || 0), 0);
 
       const dataFinalManual = registrosTarefaTodos
         .map((r) => r.dataFim)
@@ -500,6 +503,12 @@ const ProducaoHidraulica = () => {
       const percentualMes = tarefa.metragemPrevista > 0
         ? Math.min(100, (metragemMes / tarefa.metragemPrevista) * 100)
         : 0;
+      const metragemRestante = tarefa.metragemPrevista > 0
+        ? Math.max(0, tarefa.metragemPrevista - metragemAcumulada)
+        : null;
+      const percentualRestante = tarefa.metragemPrevista > 0
+        ? Math.max(0, 100 - Math.min(100, (metragemAcumulada / tarefa.metragemPrevista) * 100))
+        : null;
 
       const dataInicio = registrosTarefa.length > 0
         ? registrosTarefa
@@ -558,7 +567,9 @@ const ProducaoHidraulica = () => {
         tarefa,
         equipeTarefa,
         metragemMes,
+        metragemRestante,
         percentualMes,
+        percentualRestante,
         dataInicio,
         dataFinal,
         aPagar,
@@ -1845,31 +1856,35 @@ const ProducaoHidraulica = () => {
         </div>
 
         <div className="overflow-x-auto rounded-lg border -mx-1 sm:mx-0">
-          <table ref={tabelaPrincipalRef} className="min-w-[960px] w-full table-fixed text-xs sm:text-sm border-collapse whitespace-nowrap">
+          <table ref={tabelaPrincipalRef} className="min-w-[1120px] w-full table-fixed text-xs sm:text-sm border-collapse whitespace-nowrap">
             <colgroup>
-              <col style={{ width: '28%' }} />
-              <col style={{ width: '12%' }} />
-              <col style={{ width: '10%' }} />
-              <col style={{ width: '14%' }} />
-              <col style={{ width: '14%' }} />
-              <col style={{ width: '12%' }} />
-              <col style={{ width: '10%' }} />
+              <col style={{ width: '25%' }} />
+              <col style={{ width: '11%' }} />
+              <col style={{ width: '8%' }} />
+              <col style={{ width: '8%' }} />
+              <col style={{ width: '11%' }} />
+              <col style={{ width: '11%' }} />
+              <col style={{ width: '9%' }} />
+              <col style={{ width: '8%' }} />
+              <col style={{ width: '9%' }} />
             </colgroup>
             <thead>
               <tr className="bg-gray-600 text-white">
                 <th className="px-3 py-2 text-left font-bold uppercase text-xs border border-gray-500">Serviço</th>
                 <th className="px-3 py-2 text-center font-bold uppercase text-xs border border-gray-500">Valor total</th>
                 <th className="px-3 py-2 text-center font-bold uppercase text-xs border border-gray-500">% no mês</th>
+                <th className="px-3 py-2 text-center font-bold uppercase text-xs border border-gray-500">% restante</th>
                 <th className="px-3 py-2 text-center font-bold uppercase text-xs border border-gray-500">Dia início</th>
                 <th className="px-3 py-2 text-center font-bold uppercase text-xs border border-gray-500">Dia final</th>
                 <th className="px-3 py-2 text-center font-bold uppercase text-xs border border-gray-500">Metragem (mês)</th>
+                <th className="px-3 py-2 text-center font-bold uppercase text-xs border border-gray-500">Metragem restante</th>
                 <th className="px-3 py-2 text-center font-bold uppercase text-xs border border-gray-500">A pagar no mês</th>
               </tr>
             </thead>
             <tbody>
               {resumoMensal.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="text-center text-muted-foreground py-10">
+                  <td colSpan={9} className="text-center text-muted-foreground py-10">
                     Cadastre tarefas para começar.
                   </td>
                 </tr>
@@ -1886,6 +1901,9 @@ const ProducaoHidraulica = () => {
                     <td className="px-3 py-2 border border-gray-200 text-center text-xs font-semibold">
                       {item.tarefa.metragemPrevista > 0 ? `${item.percentualMes.toFixed(1).replace('.', ',')}%` : '-'}
                     </td>
+                    <td className="px-3 py-2 border border-gray-200 text-center text-xs font-semibold">
+                      {item.percentualRestante !== null ? `${item.percentualRestante.toFixed(1).replace('.', ',')}%` : '-'}
+                    </td>
                     <td className="px-3 py-2 border border-gray-200 text-center text-xs">
                       {item.dataInicio ? format(parseISO(item.dataInicio), 'dd/MM/yyyy') : '-'}
                     </td>
@@ -1894,6 +1912,9 @@ const ProducaoHidraulica = () => {
                     </td>
                     <td className="px-3 py-2 border border-gray-200 text-center text-xs font-semibold">
                       {item.metragemMes > 0 ? formatQuantidade(item.metragemMes) : '0'}
+                    </td>
+                    <td className="px-3 py-2 border border-gray-200 text-center text-xs font-semibold">
+                      {item.metragemRestante !== null ? formatQuantidade(item.metragemRestante) : '-'}
                     </td>
                     <td className="px-3 py-2 border border-gray-200 text-center text-xs font-semibold bg-gray-100">
                       {item.aPagar > 0 ? formatCurrency(item.aPagar) : 'R$ -'}
@@ -1905,7 +1926,7 @@ const ProducaoHidraulica = () => {
             {resumoMensal.length > 0 && (
               <tfoot>
                 <tr className="bg-gray-700 text-white">
-                  <td className="px-3 py-2 border border-gray-500 text-left font-bold uppercase text-xs" colSpan={6}>Total produção</td>
+                  <td className="px-3 py-2 border border-gray-500 text-left font-bold uppercase text-xs" colSpan={8}>Total produção</td>
                   <td className="px-3 py-2 border border-gray-500 text-center font-bold text-xs">{formatCurrency(totalPagarMes)}</td>
                 </tr>
                 <tr className="bg-slate-600 text-white">
@@ -1930,10 +1951,12 @@ const ProducaoHidraulica = () => {
                   <td className="px-3 py-2 border border-slate-500 text-center font-bold text-xs">-</td>
                   <td className="px-3 py-2 border border-slate-500 text-center font-bold text-xs">-</td>
                   <td className="px-3 py-2 border border-slate-500 text-center font-bold text-xs">-</td>
+                  <td className="px-3 py-2 border border-slate-500 text-center font-bold text-xs">-</td>
+                  <td className="px-3 py-2 border border-slate-500 text-center font-bold text-xs">-</td>
                   <td className="px-3 py-2 border border-slate-500 text-center font-bold text-xs">{formatCurrency(totalDiariasMes)}</td>
                 </tr>
                 <tr className="bg-primary text-primary-foreground">
-                  <td className="px-3 py-2 border border-primary/80 text-left font-bold uppercase text-xs" colSpan={6}>Total geral a pagar</td>
+                  <td className="px-3 py-2 border border-primary/80 text-left font-bold uppercase text-xs" colSpan={8}>Total geral a pagar</td>
                   <td className="px-3 py-2 border border-primary/80 text-center font-bold text-xs">{formatCurrency(totalGeralMes)}</td>
                 </tr>
               </tfoot>
